@@ -67,7 +67,7 @@ document.getElementById('logout').onclick=()=>{localStorage.removeItem(SESS);loc
  function topicOf(r){return r==='public'?PUB:'krammzlua/store/v1/private/'+r}
  function cacheKey(r){return 'krammzlua_admin_chat_'+r+'_v1'}
  function load(r){try{return JSON.parse(localStorage.getItem(cacheKey(r))||'[]')}catch(e){return[]}}
- function save(r,m){try{localStorage.setItem(cacheKey(r),JSON.stringify(load(r).concat([m]).slice(-100)))}catch(e){}}
+ function save(r,m){try{const c=load(r);if(m.id&&c.some(x=>x.id===m.id))return false;localStorage.setItem(cacheKey(r),JSON.stringify(c.concat([m]).slice(-100)));return true}catch(e){return false}}
  function draw(m){if(seen.has(m.id))return;seen.add(m.id);const d=document.createElement('div');d.className='bubble'+(m.role==='admin'?' me':'');const b=document.createElement('b');b.textContent=m.role==='admin'?'Krammz (Admin)':m.from;const t=document.createElement('span');t.textContent=m.text;const sm=document.createElement('small');sm.innerHTML=new Date(m.ts).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})+(m.role==='admin'?' <span class="tick">✓✓</span>':'');d.append(b,t,sm);$('amsgs').appendChild(d);$('amsgs').scrollTop=$('amsgs').scrollHeight}
  function renderRooms(){
    const box=$('rooms');box.innerHTML='';
@@ -85,11 +85,11 @@ document.getElementById('logout').onclick=()=>{localStorage.removeItem(SESS);loc
    draw(m);save(current,m);publishAll(topicOf(current),m)};
  function onMsg(topic,payload){
   let m;try{m=JSON.parse(payload.toString())}catch(e){return}
-  if(topic===INBOX||topic===NT_INBOX){if(m.room)addRoom(m.room,m.from||'pembeli');return}
+  if(topic===INBOX||topic===NT_INBOX){if(m.room){addRoom(m.room,m.from||'pembeli');if(m.text){const mm={id:m.id||('inbox'+m.ts),from:m.from||'pembeli',role:m.role||'user',text:m.text,ts:m.ts||Date.now(),room:m.room};if(save(m.room,mm)){if(m.room===current)draw(mm);else $('astatus').textContent='Ada pesan baru wok, cek daftar chat.'}}}return}
   if(!m||!m.text||m.role==='admin')return;
   const r=(topic===PUB||topic===NT_PUB)?'public':(m.room||topic.split(/[/-]/).pop());
   if(r!=='public')addRoom(r,m.from||'pembeli');
-  save(r,m);if(r===current)draw(m);else $('astatus').textContent='Ada pesan baru wok, cek daftar chat.';
+  if(save(r,m)){if(r===current)draw(m);else $('astatus').textContent='Ada pesan baru wok, cek daftar chat.'}
  }
  if(typeof mqtt!=='undefined')['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://mqtt.eclipseprojects.io:443/mqtt'].forEach(url=>{
   try{
@@ -104,7 +104,7 @@ document.getElementById('logout').onclick=()=>{localStorage.removeItem(SESS);loc
   }catch(e){}
  });
  let ntEs=null;
- function connectNtfy(){try{if(ntEs)ntEs.close();const topics=[NT_PUB,NT_INBOX].concat(rooms.map(r=>'krammzlua-store-v1-private-'+r.room));ntEs=new EventSource('https://ntfy.sh/'+topics.join(',')+'/sse');ntEs.onopen=()=>{$('astatus').textContent='online wok'};ntEs.onmessage=e=>{try{const d=JSON.parse(e.data);if(d.event==='message'&&d.message)onMsg(d.topic,d.message)}catch(err){}}}catch(e){}}
+ function connectNtfy(){try{if(ntEs)ntEs.close();const topics=[NT_PUB,NT_INBOX].concat(rooms.map(r=>'krammzlua-store-v1-private-'+r.room));ntEs=new EventSource('https://ntfy.sh/'+topics.join(',')+'/sse?since=12h');ntEs.onopen=()=>{$('astatus').textContent='online wok'};ntEs.onmessage=e=>{try{const d=JSON.parse(e.data);if(d.event==='message'&&d.message)onMsg(d.topic,d.message)}catch(err){}}}catch(e){}}
  connectNtfy();
  renderRooms();render();
 })();

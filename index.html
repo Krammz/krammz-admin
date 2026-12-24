@@ -50,7 +50,7 @@ const s=document.createElement('small');s.textContent=a.createdAt?new Date(a.cre
 if(!ADMIN.includes(a.name.toLowerCase())){const b=document.createElement('button');b.textContent='Hapus';b.onclick=()=>{const all=accounts();delete all[a.name.toLowerCase()];localStorage.setItem(KEY,JSON.stringify(all));render()};r.appendChild(b)}
 list.appendChild(r)})}
 document.getElementById('logout').onclick=()=>{localStorage.removeItem(SESS);location.reload()};
-</script><script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script><script>
+</script><script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script><script>
 // --- Chat admin: public + private pembeli ---
 (function(){
  if(!sess||!ADMIN.includes(sess.toLowerCase()))return;
@@ -59,6 +59,9 @@ document.getElementById('logout').onclick=()=>{localStorage.removeItem(SESS);loc
  document.querySelector('main').appendChild(card);
  const $=id=>document.getElementById(id);
  const PUB='krammzlua/store/v1/public',INBOX='krammzlua/store/v1/admin-inbox';
+ const NT_PUB='krammzlua-store-v1-public',NT_INBOX='krammzlua-store-v1-admin-inbox';
+ function ntTopic(t){return t===PUB?NT_PUB:t===INBOX?NT_INBOX:'krammzlua-store-v1-private-'+t.split('/').pop()}
+ function publishAll(topic,m){clients.filter(c=>c.connected).forEach(c=>c.publish(topic,JSON.stringify(m)));fetch('https://ntfy.sh/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:ntTopic(topic),message:JSON.stringify(m)})}).then(r=>{if(r.ok)$('astatus').textContent='online wok'}).catch(()=>{})}
  let current='public',clients=[],seen=new Set(),outbox=[];try{outbox=JSON.parse(localStorage.getItem('krammz_admin_chat_outbox_v1')||'[]')}catch(e){}
  let rooms=[];try{rooms=JSON.parse(localStorage.getItem('krammzlua_admin_rooms_v1')||'[]')}catch(e){}
  function topicOf(r){return r==='public'?PUB:'krammzlua/store/v1/private/'+r}
@@ -75,32 +78,34 @@ document.getElementById('logout').onclick=()=>{localStorage.removeItem(SESS);loc
  }
  function render(){seen=new Set();$('amsgs').innerHTML='';load(current).forEach(draw)}
  function addRoom(room,from){
-   if(!rooms.find(r=>r.room===room)){rooms.push({room,from});localStorage.setItem('krammzlua_admin_rooms_v1',JSON.stringify(rooms));clients.filter(c=>c.connected).forEach(c=>c.subscribe(topicOf(room)));renderRooms()}
+   if(!rooms.find(r=>r.room===room)){rooms.push({room,from});localStorage.setItem('krammzlua_admin_rooms_v1',JSON.stringify(rooms));clients.filter(c=>c.connected).forEach(c=>c.subscribe(topicOf(room)));connectNtfy();renderRooms()}
  }
  $('aform').onsubmit=e=>{e.preventDefault();const v=$('ainput').value.trim();if(!v)return;$('ainput').value='';
    const m={id:Date.now().toString(36)+Math.random().toString(36).slice(2,8),from:'Krammz',role:'admin',text:v,ts:Date.now(),room:current};
-   draw(m);save(current,m);const live=clients.filter(c=>c.connected);if(live.length)live.forEach(c=>c.publish(topicOf(current),JSON.stringify(m)));else{outbox.push([topicOf(current),m]);try{localStorage.setItem('krammz_admin_chat_outbox_v1',JSON.stringify(outbox.slice(-50)))}catch(e){}}};
+   draw(m);save(current,m);publishAll(topicOf(current),m)};
  function onMsg(topic,payload){
   let m;try{m=JSON.parse(payload.toString())}catch(e){return}
-  if(topic===INBOX){if(m.room)addRoom(m.room,m.from||'pembeli');return}
+  if(topic===INBOX||topic===NT_INBOX){if(m.room)addRoom(m.room,m.from||'pembeli');return}
   if(!m||!m.text||m.role==='admin')return;
-  const r=topic===PUB?'public':(m.room||topic.split('/').pop());
+  const r=(topic===PUB||topic===NT_PUB)?'public':(m.room||topic.split(/[/-]/).pop());
   if(r!=='public')addRoom(r,m.from||'pembeli');
   save(r,m);if(r===current)draw(m);else $('astatus').textContent='Ada pesan baru wok, cek daftar chat.';
  }
- if(typeof mqtt==='undefined'){$('astatus').textContent='Chat gagal muat wok, refresh ya.'}
- else ['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://mqtt.eclipseprojects.io:443/mqtt'].forEach(url=>{
+ if(typeof mqtt!=='undefined')['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://mqtt.eclipseprojects.io:443/mqtt'].forEach(url=>{
   try{
    const c=mqtt.connect(url,{clientId:'krammzadmin-'+Math.random().toString(36).slice(2,12),clean:true,connectTimeout:7000,reconnectPeriod:4000});
    clients.push(c);
    c.on('connect',()=>{$('astatus').textContent='online wok';c.subscribe([PUB,INBOX].concat(rooms.map(r=>topicOf(r.room))));
     const q=outbox;outbox=[];try{localStorage.removeItem('krammz_admin_chat_outbox_v1')}catch(e){}
-    q.forEach(([t,m])=>c.publish(t,JSON.stringify(m)));});
+    q.forEach(([t,m])=>publishAll(t,m));});
    c.on('message',onMsg);
    c.on('close',()=>{if(!clients.some(x=>x.connected))$('astatus').textContent='Nyambungin chat wok…'});
    c.on('error',()=>{});
   }catch(e){}
  });
+ let ntEs=null;
+ function connectNtfy(){try{if(ntEs)ntEs.close();const topics=[NT_PUB,NT_INBOX].concat(rooms.map(r=>'krammzlua-store-v1-private-'+r.room));ntEs=new EventSource('https://ntfy.sh/'+topics.join(',')+'/sse');ntEs.onopen=()=>{$('astatus').textContent='online wok'};ntEs.onmessage=e=>{try{const d=JSON.parse(e.data);if(d.event==='message'&&d.message)onMsg(d.topic,d.message)}catch(err){}}}catch(e){}}
+ connectNtfy();
  renderRooms();render();
 })();
 </script></body></html>
